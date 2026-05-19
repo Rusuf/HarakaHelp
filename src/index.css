@@ -94,4 +94,8 @@ select {
   .map-btn-primary {
     @apply border-blue-400/40 bg-blue-600 text-white hover:bg-blue-500;
   }
+
+  .field-input {
+    @apply w-full rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-400/40;
+  }
 }
