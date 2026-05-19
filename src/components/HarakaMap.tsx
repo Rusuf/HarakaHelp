@@ -3,11 +3,8 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import {
   Crosshair,
-  Layers,
   LocateFixed,
   MapPin,
-  Maximize2,
-  Minimize2,
   Navigation,
   RotateCcw,
   Search,
@@ -17,7 +14,6 @@ import { healthFacilities, responders, roadClosures } from "../data";
 import {
   formatCoords,
   haversineKm,
-  KENYA_COUNTY_PRESETS,
   navigationUrl,
   reverseGeocode,
   searchKenyaLocation,
@@ -87,7 +83,6 @@ export function HarakaMap({
   onIncidentSelect,
 }: HarakaMapProps) {
   const mapRef = useRef<HTMLDivElement | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
   const leafletRef = useRef<L.Map | null>(null);
   const osmLayerRef = useRef<L.TileLayer | null>(null);
   const satelliteLayerRef = useRef<L.TileLayer | null>(null);
@@ -101,8 +96,6 @@ export function HarakaMap({
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<Array<{ lat: number; lng: number; label: string; county?: string }>>([]);
   const [searching, setSearching] = useState(false);
-  const [showLayers, setShowLayers] = useState(false);
-  const [fullscreen, setFullscreen] = useState(false);
   const [userLocation, setUserLocation] = useState<LatLng | null>(null);
   const [geoError, setGeoError] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
@@ -129,7 +122,10 @@ export function HarakaMap({
   }, [userLocation, selectedIncident]);
 
   const flyTo = useCallback((lat: number, lng: number, zoom = 12) => {
-    leafletRef.current?.flyTo([lat, lng], zoom, { duration: 0.8 });
+    const map = leafletRef.current;
+    if (!map) return;
+    map.stop();
+    map.flyTo([lat, lng], zoom, { duration: 0.55, easeLinearity: 0.2 });
   }, []);
 
   const fitOperationalView = useCallback(() => {
@@ -162,9 +158,6 @@ export function HarakaMap({
 
       if (pickMarkerRef.current) pickMarkerRef.current.remove();
 
-      const resolvedLabel = label ?? (await reverseGeocode({ lat, lng }));
-      setReverseLabel(resolvedLabel);
-
       const marker = L.marker([lat, lng], {
         icon: L.divIcon({
           className: "",
@@ -179,14 +172,26 @@ export function HarakaMap({
 
       marker.on("dragend", async () => {
         const pos = marker.getLatLng();
-        const lbl = await reverseGeocode({ lat: pos.lat, lng: pos.lng });
-        setReverseLabel(lbl);
-        onReportLocationChange({ lat: pos.lat, lng: pos.lng, label: lbl });
+        const fallbackLabel = formatCoords({ lat: pos.lat, lng: pos.lng });
+        setReverseLabel(fallbackLabel);
+        onReportLocationChange({ lat: pos.lat, lng: pos.lng, label: fallbackLabel });
+        const resolvedDragLabel = await reverseGeocode({ lat: pos.lat, lng: pos.lng });
+        setReverseLabel(resolvedDragLabel);
+        onReportLocationChange({ lat: pos.lat, lng: pos.lng, label: resolvedDragLabel });
       });
 
       pickMarkerRef.current = marker;
-      onReportLocationChange({ lat, lng, label: resolvedLabel });
       flyTo(lat, lng, 14);
+
+      const fallbackLabel = label ?? formatCoords({ lat, lng });
+      setReverseLabel(fallbackLabel);
+      onReportLocationChange({ lat, lng, label: fallbackLabel });
+
+      if (!label) {
+        const resolvedLabel = await reverseGeocode({ lat, lng });
+        setReverseLabel(resolvedLabel);
+        onReportLocationChange({ lat, lng, label: resolvedLabel });
+      }
     },
     [flyTo, onReportLocationChange],
   );
@@ -243,7 +248,6 @@ export function HarakaMap({
     osmLayerRef.current = osm;
     satelliteLayerRef.current = satellite;
 
-    L.control.zoom({ position: "bottomright" }).addTo(map);
     L.control.scale({ position: "bottomleft", imperial: false }).addTo(map);
 
     markersRef.current = L.layerGroup().addTo(map);
@@ -264,11 +268,22 @@ export function HarakaMap({
   useEffect(() => {
     const map = leafletRef.current;
     if (!map) return;
+    const frame = window.requestAnimationFrame(() => {
+      map.invalidateSize(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [mode, minHeight]);
+
+  useEffect(() => {
+    const map = leafletRef.current;
+    if (!map) return;
     const onClick = (e: L.LeafletMouseEvent) => {
       if (canPick) void setPickMarker(e.latlng.lat, e.latlng.lng);
     };
     map.on("click", onClick);
-    return () => map.off("click", onClick);
+    return () => {
+      map.off("click", onClick);
+    };
   }, [canPick, setPickMarker]);
 
   useEffect(() => {
@@ -284,6 +299,15 @@ export function HarakaMap({
       if (map.hasLayer(osm)) map.removeLayer(osm);
     }
   }, [basemap]);
+
+  useEffect(() => {
+    const map = leafletRef.current;
+    if (!map) return;
+    const timer = window.setTimeout(() => {
+      map.invalidateSize(true);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [selectedIncident.id, reportLocation?.lat, reportLocation?.lng, mode]);
 
   useEffect(() => {
     const map = leafletRef.current;
@@ -398,7 +422,8 @@ export function HarakaMap({
     }
 
     if (layers.userLocation && userLocation) {
-      if (userMarkerRef.current) userMarkerRef.current.remove();
+      const currentUserMarker = userMarkerRef.current;
+      if (currentUserMarker) map.removeLayer(currentUserMarker);
       userMarkerRef.current = L.circleMarker([userLocation.lat, userLocation.lng], {
         radius: 10,
         color: "#60a5fa",
@@ -439,24 +464,9 @@ export function HarakaMap({
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
-  const toggleLayer = (key: keyof MapLayers) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
-
-  const toggleFullscreen = () => {
-    const el = containerRef.current;
-    if (!el) return;
-    if (!document.fullscreenElement) {
-      void el.requestFullscreen();
-      setFullscreen(true);
-    } else {
-      void document.exitFullscreen();
-      setFullscreen(false);
-    }
-  };
-
   return (
     <div
-      ref={containerRef}
-      className={`relative flex flex-col overflow-hidden rounded-lg border border-white/10 bg-[#0a1628] ${className} ${fullscreen ? "z-50" : ""}`}
+      className={`relative flex flex-col overflow-hidden rounded-lg border border-white/10 bg-[#0a1628] ${className}`}
       style={{ minHeight, height: minHeight }}
     >
       <div className="relative z-20 flex flex-col gap-2 border-b border-white/10 bg-[#0f2744]/95 p-2 backdrop-blur sm:flex-row sm:items-center">
@@ -508,12 +518,26 @@ export function HarakaMap({
           <button type="button" onClick={() => flyTo(DEFAULT_CENTER[0], DEFAULT_CENTER[1], 6)} className="map-btn" title="Reset Kenya view">
             <RotateCcw className="h-4 w-4" />
           </button>
-          <button type="button" onClick={() => setShowLayers((s) => !s)} className={`map-btn ${showLayers ? "map-btn-active" : ""}`}>
-            <Layers className="h-4 w-4" />
-          </button>
-          <button type="button" onClick={toggleFullscreen} className="map-btn">
-            {fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-          </button>
+          <select
+            value={basemap}
+            onChange={(e) => setBasemap(e.target.value as "streets" | "satellite")}
+            className="rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-xs text-white"
+          >
+            <option value="streets">Streets</option>
+            <option value="satellite">Satellite</option>
+          </select>
+          {mode === "authority" && (
+            <select
+              value={severityFilter}
+              onChange={(e) => setSeverityFilter(e.target.value as Severity | "all")}
+              className="rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-xs text-white"
+            >
+              <option value="all">All severities</option>
+              <option value="Critical">Critical</option>
+              <option value="High">High</option>
+              <option value="Medium">Medium</option>
+            </select>
+          )}
           {mode === "responder" && (
             <a
               href={navigationUrl(selectedIncident.coordinates, selectedIncident.title)}
@@ -533,51 +557,6 @@ export function HarakaMap({
       <div className="relative min-h-0 flex-1">
         <div ref={mapRef} className="absolute inset-0 z-0 haraka-leaflet" />
 
-        {showLayers && (
-          <div className="absolute right-2 top-2 z-20 w-52 rounded-lg border border-white/10 bg-[#0f2744]/95 p-3 text-sm shadow-xl backdrop-blur">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">Layers</p>
-            {(
-              [
-                ["incidents", "Incidents"],
-                ["responders", "Responders"],
-                ["routes", "Relay routes"],
-                ["closures", "Road closures"],
-                ["facilities", "Health facilities"],
-                ["userLocation", "My GPS position"],
-              ] as const
-            ).map(([key, label]) => (
-              <label key={key} className="mb-1.5 flex cursor-pointer items-center gap-2 text-zinc-200">
-                <input type="checkbox" checked={layers[key]} onChange={() => toggleLayer(key)} className="rounded border-white/20" />
-                {label}
-              </label>
-            ))}
-            <p className="mb-1 mt-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">Basemap</p>
-            <select
-              value={basemap}
-              onChange={(e) => setBasemap(e.target.value as "streets" | "satellite")}
-              className="w-full rounded border border-white/10 bg-black/40 px-2 py-1 text-xs text-white"
-            >
-              <option value="streets">Streets (OSM)</option>
-              <option value="satellite">Satellite (Esri)</option>
-            </select>
-            {mode === "authority" && (
-              <>
-                <p className="mb-1 mt-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">Severity</p>
-                <select
-                  value={severityFilter}
-                  onChange={(e) => setSeverityFilter(e.target.value as Severity | "all")}
-                  className="w-full rounded border border-white/10 bg-black/40 px-2 py-1 text-xs text-white"
-                >
-                  <option value="all">All severities</option>
-                  <option value="Critical">Critical only</option>
-                  <option value="High">High only</option>
-                  <option value="Medium">Medium only</option>
-                </select>
-              </>
-            )}
-          </div>
-        )}
-
         <div className="absolute bottom-14 left-2 z-20 max-w-[200px] rounded-lg border border-white/10 bg-[#0f2744]/90 p-2 text-[10px] backdrop-blur">
           <p className="font-semibold uppercase tracking-wider text-zinc-400">Legend</p>
           <div className="mt-1 space-y-0.5 text-zinc-300">
@@ -590,13 +569,6 @@ export function HarakaMap({
         </div>
 
         <div className="absolute bottom-2 left-2 right-2 z-20 flex flex-wrap items-end justify-between gap-2 pointer-events-none">
-          <div className="pointer-events-auto flex flex-wrap gap-1">
-            {KENYA_COUNTY_PRESETS.slice(0, 5).map((c) => (
-              <button key={c.name} type="button" onClick={() => flyTo(c.lat, c.lng, c.zoom)} className="rounded bg-black/50 px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-black/70 hover:text-white">
-                {c.name}
-              </button>
-            ))}
-          </div>
           <div className="rounded bg-black/60 px-2 py-1 font-mono text-[10px] text-zinc-300">
             {cursorCoords ? formatCoords(cursorCoords, 3) : "—"}
             {distanceToIncident != null && mode !== "authority" && (

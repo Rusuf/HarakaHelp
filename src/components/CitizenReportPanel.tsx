@@ -20,7 +20,7 @@ function FormField({ label, children }: { label: string; children: React.ReactNo
 }
 
 export function CitizenReportPanel({ reporterName, onSubmit }: Props) {
-  const [emergencyType, setEmergencyType] = useState(EMERGENCY_TYPES[0].value);
+  const [emergencyType, setEmergencyType] = useState<string>(EMERGENCY_TYPES[0].value);
   const [county, setCounty] = useState("Nairobi");
   const [message, setMessage] = useState("");
   const [reportLocation, setReportLocation] = useState<MapLocation>({
@@ -70,8 +70,8 @@ export function CitizenReportPanel({ reporterName, onSubmit }: Props) {
   const unit = submitted?.responder;
 
   return (
-    <div className="grid gap-3 xl:grid-cols-[380px_minmax(0,1fr)]">
-      <section className="rounded-lg border border-white/10 bg-black/25 p-4">
+    <div className="grid min-h-0 gap-3 xl:grid-cols-[380px_minmax(0,1fr)]">
+      <section className="hide-scrollbar rounded-lg border border-white/10 bg-black/25 p-4 xl:max-h-[calc(100svh-19rem)] xl:overflow-auto">
         {submitted ? (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
             <div className="flex items-start gap-3 rounded-lg border border-emerald-400/30 bg-emerald-500/10 p-4">
@@ -130,17 +130,17 @@ export function CitizenReportPanel({ reporterName, onSubmit }: Props) {
         )}
       </section>
 
-      <section className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_260px]">
+      <section className="grid min-h-0 gap-3 lg:grid-cols-[minmax(0,1fr)_260px]">
         <HarakaMap
           mode="citizen"
           incidentsList={tracking ? [tracking] : []}
           selectedIncident={tracking ?? draftIncident}
           responder={unit}
-          minHeight={480}
+          minHeight={420}
           reportLocation={submitted ? undefined : reportLocation}
           onReportLocationChange={submitted ? undefined : handleLocationChange}
         />
-        <aside className="rounded-lg border border-white/10 bg-black/25 p-4">
+        <aside className="hide-scrollbar rounded-lg border border-white/10 bg-black/25 p-4 xl:max-h-[calc(100svh-19rem)] xl:overflow-auto">
           <p className="text-xs uppercase tracking-[0.18em] text-zinc-500">Relay status</p>
           <h3 className="mt-2 font-semibold text-white">{submitted ? unit?.name ?? "Dispatching…" : "Awaiting SOS"}</h3>
           {submitted && (

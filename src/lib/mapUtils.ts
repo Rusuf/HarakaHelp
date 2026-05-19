@@ -42,7 +42,7 @@ export async function searchKenyaLocation(query: string): Promise<GeocodeResult[
     limit: "6",
     countrycodes: "ke",
     viewbox: KENYA_VIEWBOX,
-    bounded: "0",
+    bounded: "1",
   });
 
   const response = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, {

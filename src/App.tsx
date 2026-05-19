@@ -2,17 +2,15 @@ import { useCallback, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Ambulance,
-  Bell,
   Bot,
-  CheckCircle2,
   ChevronRight,
   LogOut,
   PhoneCall,
-  Plus,
   ShieldCheck,
   Smartphone,
   Users,
 } from "lucide-react";
+import { CitizenReportPanel } from "./components/CitizenReportPanel";
 import { HarakaMap } from "./components/HarakaMap";
 import { HarakaWordmark } from "./components/HarakaLogo";
 import { LoginScreen } from "./components/LoginScreen";
@@ -27,11 +25,9 @@ import {
 } from "./data";
 import {
   createIncidentFromReportWithResponders,
-  EMERGENCY_TYPES,
-  extractCountyFromLabel,
   type EmergencyReport,
 } from "./lib/incidents";
-import type { Incident, MapLocation, Responder, Session, Severity, UserRole } from "./types";
+import type { Incident, Session, Severity, UserRole } from "./types";
 
 const roleMeta: Record<UserRole, { label: string; icon: typeof Users; description: string }> = {
   citizen: { label: "Citizen", icon: Users, description: "Report danger, track responder ETA, receive updates." },
@@ -64,6 +60,10 @@ export default function App() {
     () => [...liveIncidents].sort((a, b) => (a.id > b.id ? -1 : 1)),
     [liveIncidents],
   );
+  const responderIncidents = useMemo(
+    () => liveIncidents.filter((incident) => incident.assignedResponderId),
+    [liveIncidents],
+  );
 
   if (!session) {
     return (
@@ -74,15 +74,17 @@ export default function App() {
   }
 
   const selectedIncident = liveIncidents.find((i) => i.id === selectedIncidentId) ?? liveIncidents[0];
-  const assignedResponder = responders.find((r) => r.id === selectedIncident.assignedResponderId);
+  const responderSelectedIncident =
+    responderIncidents.find((incident) => incident.id === selectedIncidentId) ?? responderIncidents[0] ?? selectedIncident;
+  const authoritySelectedIncident = sortedForAdmin.find((incident) => incident.id === selectedIncidentId) ?? sortedForAdmin[0] ?? selectedIncident;
   const meta = roleMeta[session.role];
   const RoleIcon = meta.icon;
   const floodedCount = healthFacilities.filter((f) => f.status === "Flooded").length;
 
   return (
-    <main className="min-h-screen text-zinc-50">
-      <div className="mx-auto flex min-h-screen w-full max-w-[1500px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
-        <header className="rounded-xl border border-white/10 bg-haraka-navy/60 p-4 backdrop-blur">
+    <main className="h-[100svh] overflow-hidden text-zinc-50">
+      <div className="mx-auto flex h-full w-full max-w-[1500px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
+        <header className="shrink-0 rounded-xl border border-white/10 bg-haraka-navy/85 p-4 shadow-lg shadow-black/20 backdrop-blur">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex items-center gap-3">
               <img src="/logo.png" alt="" className="h-11 w-11 rounded-lg bg-white p-1 object-contain" />
@@ -108,6 +110,36 @@ export default function App() {
               </button>
             </div>
           </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {Object.entries(roleMeta).map(([role, details]) => {
+              const Icon = details.icon;
+              const active = session.role === role;
+              return (
+                <button
+                  key={role}
+                  type="button"
+                  onClick={() => {
+                    setSession((prev) => (prev ? { ...prev, role: role as UserRole } : prev));
+                    if (role === "responder" && responderIncidents[0]) {
+                      setSelectedIncidentId(responderIncidents[0].id);
+                    } else if (role === "authority" && sortedForAdmin[0]) {
+                      setSelectedIncidentId(sortedForAdmin[0].id);
+                    } else if (liveIncidents[0]) {
+                      setSelectedIncidentId(liveIncidents[0].id);
+                    }
+                  }}
+                  className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm transition ${
+                    active
+                      ? "border-blue-400/50 bg-blue-500/15 text-white"
+                      : "border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  {details.label}
+                </button>
+              );
+            })}
+          </div>
           {session.role === "authority" && (
             <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
               {crisisStats.map((stat) => (
@@ -120,7 +152,7 @@ export default function App() {
           )}
         </header>
 
-        <section className="rounded-xl border border-white/10 bg-white/[0.03] p-3 sm:p-4">
+        <section className="hide-scrollbar flex-1 min-h-0 overflow-auto rounded-xl border border-white/10 bg-white/[0.03] p-3 sm:p-4">
           <div className="mb-4 border-b border-white/10 pb-3">
             <p className="text-xs uppercase tracking-[0.18em] text-zinc-500">{meta.label} workspace</p>
             <h2 className="text-xl font-semibold text-white">{meta.label} dashboard</h2>
@@ -128,7 +160,14 @@ export default function App() {
           </div>
 
           <AnimatePresence mode="wait">
-            <motion.div key={session.role} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.18 }}>
+            <motion.div
+              key={session.role}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.18 }}
+              className="min-h-0"
+            >
               {session.role === "citizen" && (
                 <CitizenView
                   reporterName={session.displayName}
@@ -137,8 +176,8 @@ export default function App() {
               )}
               {session.role === "responder" && (
                 <ResponderView
-                  incidentsList={liveIncidents}
-                  selectedIncident={selectedIncident}
+                  incidentsList={responderIncidents}
+                  selectedIncident={responderSelectedIncident}
                   setSelectedIncidentId={setSelectedIncidentId}
                 />
               )}
@@ -146,7 +185,7 @@ export default function App() {
                 <AuthorityView
                   incidentsList={sortedForAdmin}
                   newIncidentIds={newIncidentIds}
-                  selectedIncident={selectedIncident}
+                  selectedIncident={authoritySelectedIncident}
                   setSelectedIncidentId={setSelectedIncidentId}
                   floodedCount={floodedCount}
                   onLogEmergency={addEmergency}
@@ -161,72 +200,25 @@ export default function App() {
   );
 }
 
-function CitizenView({ incident, responder }: { incident: Incident; responder: Responder | undefined }) {
-  const [reportLocation, setReportLocation] = useState<MapLocation>({
-    lat: incident.coordinates.lat,
-    lng: incident.coordinates.lng,
-    label: `${incident.county} — tap map to adjust`,
-  });
-
-  return (
-    <div className="grid gap-3 xl:grid-cols-[380px_minmax(0,1fr)]">
-      <section className="rounded-lg border border-white/10 bg-black/25 p-4">
-        <p className="text-xs uppercase tracking-[0.18em] text-zinc-500">Report</p>
-        <h3 className="mt-2 text-lg font-semibold text-white">Report an emergency</h3>
-        <div className="mt-4 space-y-3">
-          <InputLike label="Emergency type" value="Flood / trapped household" />
-          <InputLike label="County" value={incident.county} />
-          <label className="block">
-            <span className="text-xs text-zinc-500">Location (GIS)</span>
-            <span className="mt-1 block rounded-lg border border-blue-400/25 bg-blue-500/10 px-3 py-2 text-sm text-blue-50">
-              {reportLocation.label}
-              <span className="mt-1 block font-mono text-[11px] text-blue-200/80">
-                {reportLocation.lat.toFixed(4)}, {reportLocation.lng.toFixed(4)}
-              </span>
-            </span>
-          </label>
-          <InputLike label="Message" value="Water is rising. People are trapped near the drainage channel." multiline />
-        </div>
-        <button type="button" className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-haraka-red px-4 py-3 text-sm font-semibold text-white hover:bg-red-600">
-          <Bell className="h-4 w-4" />
-          Send SOS report
-        </button>
-        <p className="mt-3 text-xs leading-5 text-zinc-400">
-          On submit, HarakaHelp geotags the incident, starts the response timer, and assigns the nearest responder.
-        </p>
-      </section>
-
-      <section className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
-        <HarakaMap
-          mode="citizen"
-          selectedIncident={incident}
-          responder={responder}
-          minHeight={480}
-          reportLocation={reportLocation}
-          onReportLocationChange={setReportLocation}
-        />
-        <div className="rounded-lg border border-white/10 bg-black/25 p-4">
-          <p className="text-xs uppercase tracking-[0.18em] text-zinc-500">Live tracking</p>
-          <h3 className="mt-2 text-lg font-semibold text-white">{responder?.name ?? "Assigning responder…"}</h3>
-          <div className="mt-4 rounded-lg border border-blue-400/20 bg-blue-500/10 p-4">
-            <p className="text-sm text-blue-100">ETA</p>
-            <p className="mt-1 text-4xl font-semibold text-white">{responder?.etaMinutes ?? "--"} min</p>
-          </div>
-          <Timeline items={["Incident submitted", "AI severity marked Critical", `${responder?.agency ?? "Nearest agency"} assigned`, "SMS and app updates enabled"]} />
-        </div>
-      </section>
-    </div>
-  );
+function CitizenView({
+  reporterName,
+  onSubmitEmergency,
+}: {
+  reporterName: string;
+  onSubmitEmergency: (report: EmergencyReport) => { incident: Incident };
+}) {
+  return <CitizenReportPanel reporterName={reporterName} onSubmit={onSubmitEmergency} />;
 }
 
 function ResponderView({
+  incidentsList,
   selectedIncident,
   setSelectedIncidentId,
 }: {
+  incidentsList: Incident[];
   selectedIncident: Incident;
   setSelectedIncidentId: (id: string) => void;
 }) {
-  const assigned = incidents.filter((i) => i.assignedResponderId);
   const responder = responders.find((r) => r.id === selectedIncident.assignedResponderId) ?? responders[0];
 
   return (
@@ -234,7 +226,12 @@ function ResponderView({
       <section className="rounded-lg border border-white/10 bg-black/25 p-3">
         <p className="px-1 text-xs uppercase tracking-[0.18em] text-zinc-500">Assigned incidents</p>
         <div className="mt-3 space-y-2">
-          {assigned.map((incident) => (
+          {incidentsList.length === 0 && (
+            <div className="rounded-lg border border-dashed border-white/10 bg-white/[0.03] px-3 py-6 text-sm text-zinc-400">
+              No assigned incidents yet.
+            </div>
+          )}
+          {incidentsList.map((incident) => (
             <button
               key={incident.id}
               type="button"
@@ -259,6 +256,7 @@ function ResponderView({
 
       <HarakaMap
         mode="responder"
+        incidentsList={incidentsList}
         selectedIncident={selectedIncident}
         responder={responder}
         minHeight={500}
@@ -293,16 +291,22 @@ function ResponderView({
 }
 
 function AuthorityView({
+  incidentsList,
+  newIncidentIds,
   selectedIncident,
   setSelectedIncidentId,
   floodedCount,
+  onLogEmergency,
 }: {
+  incidentsList: Incident[];
+  newIncidentIds: Set<string>;
   selectedIncident: Incident;
   setSelectedIncidentId: (id: string) => void;
   floodedCount: number;
+  onLogEmergency: (report: EmergencyReport) => { incident: Incident };
 }) {
-  const critical = incidents.filter((i) => i.severity === "Critical").length;
-  const escalating = incidents.filter((i) => i.status === "Escalating").length;
+  const critical = incidentsList.filter((incident) => incident.severity === "Critical").length;
+  const escalating = incidentsList.filter((incident) => incident.status === "Escalating").length;
   const missingEscalated = missingPersonClusters.filter((c) => c.reportCount >= 5).length;
   const responder = responders.find((r) => r.id === selectedIncident.assignedResponderId) ?? responders[0];
 
@@ -318,6 +322,7 @@ function AuthorityView({
         <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_280px]">
           <HarakaMap
             mode="authority"
+            incidentsList={incidentsList}
             selectedIncident={selectedIncident}
             responder={responder}
             minHeight={520}
@@ -336,11 +341,12 @@ function AuthorityView({
         <div className="grid gap-3 lg:grid-cols-3">
           <AdminList
             title="Incident command"
-            items={incidents.map((i) => ({
+            items={incidentsList.map((i) => ({
               id: i.id,
               title: i.title,
               meta: `${i.county} · ${i.status}`,
               badge: i.severity,
+              isNew: newIncidentIds.has(i.id),
             }))}
             onSelect={setSelectedIncidentId}
           />
@@ -360,6 +366,23 @@ function AuthorityView({
       <section className="rounded-lg border border-white/10 bg-black/25 p-4">
         <p className="text-xs uppercase tracking-[0.18em] text-zinc-500">Coordination</p>
         <h3 className="mt-2 text-lg font-semibold text-white">Authority overview</h3>
+        <button
+          type="button"
+          onClick={() =>
+            onLogEmergency({
+              emergencyType: "medical",
+              county: "Nairobi",
+              message: "Admin relay logged: severe medical emergency near CBD pickup point.",
+              location: { lat: -1.2864, lng: 36.8172, label: "Nairobi CBD" },
+              reporterName: "Command center",
+              channel: "Web",
+            })
+          }
+          className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-haraka-red px-4 py-3 text-sm font-semibold text-white hover:bg-red-600"
+        >
+          <ChevronRight className="h-4 w-4" />
+          Log emergency to admin
+        </button>
         <Timeline
           items={[
             "AI filters duplicate reports and low-confidence noise",
@@ -465,15 +488,6 @@ function AiVerificationPanel() {
   );
 }
 
-function InputLike({ label, value, multiline }: { label: string; value: string; multiline?: boolean }) {
-  return (
-    <label className="block">
-      <span className="text-xs text-zinc-500">{label}</span>
-      <span className={`mt-1 block rounded-lg border border-white/10 bg-white/[0.05] px-3 py-2 text-sm text-zinc-200 ${multiline ? "min-h-20" : ""}`}>{value}</span>
-    </label>
-  );
-}
-
 function Metric({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2">
@@ -502,7 +516,7 @@ function AdminList({
   onSelect,
 }: {
   title: string;
-  items: Array<{ id: string; title: string; meta: string; badge: string }>;
+  items: Array<{ id: string; title: string; meta: string; badge: string; isNew?: boolean }>;
   onSelect?: (id: string) => void;
 }) {
   return (
@@ -517,7 +531,10 @@ function AdminList({
             className="flex w-full items-center justify-between gap-3 rounded-lg bg-white/[0.05] px-3 py-2 text-left text-sm hover:bg-white/10"
           >
             <span className="min-w-0">
-              <span className="block truncate text-white">{item.title}</span>
+              <span className="flex items-center gap-2">
+                <span className="block truncate text-white">{item.title}</span>
+                {item.isNew && <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] uppercase tracking-[0.18em] text-red-100">New</span>}
+              </span>
               <span className="block truncate text-xs text-zinc-500">{item.meta}</span>
             </span>
             <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-xs text-zinc-200">{item.badge}</span>
