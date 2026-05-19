@@ -125,7 +125,11 @@ export function HarakaMap({
     const map = leafletRef.current;
     if (!map) return;
     map.stop();
-    map.flyTo([lat, lng], zoom, { duration: 0.55, easeLinearity: 0.2 });
+    map.flyTo([lat, lng], zoom, {
+      duration: 0.9,
+      easeLinearity: 0.15,
+      noMoveStart: true,
+    });
   }, []);
 
   const fitOperationalView = useCallback(() => {
@@ -143,11 +147,20 @@ export function HarakaMap({
     if (userLocation && layers.userLocation) points.push([userLocation.lat, userLocation.lng]);
 
     if (points.length >= 2) {
-      map.fitBounds(L.latLngBounds(points).pad(0.35), { animate: true });
+      map.fitBounds(L.latLngBounds(points).pad(0.35), {
+        animate: true,
+        duration: 0.9,
+        easeLinearity: 0.15,
+        padding: [20, 20],
+      });
     } else if (points.length === 1) {
-      map.flyTo(points[0], 12);
+      map.flyTo(points[0], 12, { duration: 0.9, easeLinearity: 0.15, noMoveStart: true });
     } else {
-      map.flyTo(DEFAULT_CENTER, mode === "authority" ? 6 : 7);
+      map.flyTo(DEFAULT_CENTER, mode === "authority" ? 6 : 7, {
+        duration: 0.9,
+        easeLinearity: 0.15,
+        noMoveStart: true,
+      });
     }
   }, [visibleIncidents, activeResponder, reportLocation, userLocation, layers, mode]);
 
@@ -232,6 +245,17 @@ export function HarakaMap({
       attributionControl: true,
       maxBounds: KENYA_BOUNDS.pad(0.2),
       maxBoundsViscosity: 0.85,
+      zoomSnap: 0.25,
+      zoomDelta: 0.5,
+      wheelPxPerZoomLevel: 140,
+      inertia: true,
+      inertiaDeceleration: 2200,
+      inertiaMaxSpeed: 1400,
+      easeLinearity: 0.15,
+      zoomAnimation: true,
+      fadeAnimation: true,
+      markerZoomAnimation: true,
+      preferCanvas: true,
     }).setView(DEFAULT_CENTER, mode === "authority" ? 6 : 8);
 
     const osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
